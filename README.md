@@ -134,6 +134,8 @@ CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
 ./start.sh
 ```
 
+> Go 依赖（含 Norma SDK）由 `go.mod` / `go.sum` 锁定，编译时自动从 GitHub 拉取，无需另行克隆 norma 仓库。
+
 ### 方式五：构建跨平台 Release 压缩包
 
 `build.sh` 会先构建并嵌入前端，再使用 Go linker 去除调试信息，并将发布文件压缩为 zip。Release 模式默认生成 Linux amd64/arm64、macOS amd64/arm64 和 Windows amd64 的 zip 包：

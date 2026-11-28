@@ -13,6 +13,7 @@ ARTEX 是 AI 自主渗透测试系统：Go 单体后端（`net/http` + PostgreSQ
 
 - **前端改动要进入单二进制**，必须重新静态导出并同步 `server/webui/dist/`，再带 `-tags embedui` 编译；不带该 tag 时 webui 路由返回 404 提示页。
 - **数据库迁移是「重启即迁移」**：`db/schema.sql` 随 go:embed 每次启动幂等重跑，改表结构必须保持幂等（细则见 db/AGENTS.md）。
+- **Norma 是普通的 Go 模块依赖**：版本由 `go.mod` 锁定、校验和由 `go.sum` 锁定，构建时经 GOPROXY 从 GitHub 自动拉取，无需克隆 norma 仓库；升级用 `go get github.com/UnifyNook/Norma@vX.Y.Z`。仓库不使用 `go.work`（已 gitignore），仅在联调 Norma 未发布的本地改动时才临时 `go work init . <norma 路径>`，联调完删除。
 - `docs/`（跨模块设计文档）与 `参考项目/`（上游源码比对用）均在 .gitignore 中，不入库；`参考项目/` 除非用户明确要求，不要修改，复制代码前必须适配本项目 API 与配置。
 - **涉及到实际运行功能的提交需同步写入CHANGELOG.md**：在commit的时候，当提交的更改涉及项目功能更改的时候请同步更新CHANGELOG.md,由于此文件非常大，请你只阅读头部200行
 
