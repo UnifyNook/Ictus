@@ -26,6 +26,7 @@
 #### 新增的功能
 
 - **新增 push 触发的 CI 工作流（`.github/workflows/ci.yml`）**：每次 push 自动跑 `go vet`、`go build`（含 embedui 生产构建标签）、全量 `go test` 与前端静态导出（含 TypeScript 类型检查）。`go test` 接入 PostgreSQL 16 服务容器（DSN 走 `ARTEX_PG_DSN`），集成测试不再因缺库静默跳过，并以 `-p 1` 串行各包、`-count=1` 禁用测试缓存。拉取私有依赖 Norma 复用 GitHub App 令牌机制。
+- **Release 镜像同步到 CNB 制品库**：推 tag 触发的 release 工作流在 GitHub Release 创建、GHCR 镜像推送完成后，用 skopeo 把 `ghcr.io/unifynook/ictus:<版本号>`（linux/amd64 + linux/arm64 多架构清单）拷贝到 `docker.cnb.cool/nookmux/ictus:<版本号>`，拷贝后比对摘要，再按 CNB OpenAPI 清理旧标签——CNB 上始终只保留最新版本一个标签。凭据为 GitHub Secret `CNB_TOKEN`（CNB 访问令牌，需 `registry-package` 与 `registry-package-delete` 读写，作用域限定仓库 `NookMux/Ictus`）。国内部署可在 `.env` 设置 `ARTEX_TAG=<版本号>` 并把 compose 的 `image` 换成 CNB 地址。
 - **发行改为「先过 CI 再打包」**：推 tag 触发的 release 工作流把 ci.yml 作为首个 job（`workflow_call` + `secrets: inherit`），全绿后才开始前端导出、五平台交叉编译、创建 Release 与推送 GHCR 镜像；检查逻辑单点维护，发布链路零重复定义。日常 push 只跑 CI，不产生任何发布产物。
 
 #### 修改的功能

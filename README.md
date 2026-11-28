@@ -105,6 +105,10 @@ docker compose up -d          # 拉取 ghcr.io/unifynook/ictus 镜像 + postgres
 
 镜像已含常用工具（ripgrep/curl/vim/npm/nmap…）；`./skills` 与 `./data` 以绑定挂载持久化。
 
+国内网络可改用 CNB 制品库镜像：每个 Release 的镜像会同步到 `docker.cnb.cool/nookmux/ictus:<版本号>`
+（版本号即 GitHub Release 的 tag，如 `v0.3.15`；只保留最新版本一个标签，无 `latest`），在 `.env` 中设置 `ARTEX_TAG=<版本号>` 并把
+`docker-compose.yml` 的 `image` 换成该地址即可。
+
 远程 MCP 可在系统设置中选择 `http`（Streamable HTTP）或 `sse`（旧版 SSE）。
 旧版 SSE 服务通常使用 `GET /sse` 建立事件流，再通过服务返回的
 `/message?sessionId=...` 接收 JSON-RPC 请求；配置时将 URL 填为 `/sse`，请求头按

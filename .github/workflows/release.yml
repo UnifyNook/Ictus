@@ -160,3 +160,148 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # ⑤ GHCR 镜像 → CNB 制品库（GitHub Release 创建且 GHCR 推送完成后执行）。
+  # skopeo 从 GHCR 拷贝到 docker.cnb.cool/nookmux/ictus（CNB 仓库 NookMux/Ictus
+  # 的同名 Docker 制品），拷贝成功后按 CNB OpenAPI 清理旧标签，仅保留本次发布的
+  # vX.Y.Z 标签。
+  # 不用 crane：go-containerregistry 的分块续传 PATCH 上传会被 CNB 拒绝
+  # （RANGE_INVALID: invalid content range），skopeo 的整体上传与之兼容。
+  #
+  # 凭据：CNB_TOKEN（GitHub Secret）为 CNB 访问令牌，授权范围需勾选
+  # registry-package 读写 + registry-package-delete 读写，使用范围指定仓库
+  # NookMux/Ictus，且令牌所属账号在该仓库为管理员（删除标签所需）。
+  cnb:
+    name: Sync image to CNB
+    needs: [release, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      # packages: 拉取 GHCR 镜像
+      packages: read
+    # 串行化：避免两次发布交叉推送/清理，后一次清理误删前一次刚推送的标签
+    concurrency:
+      group: cnb-sync
+      cancel-in-progress: false
+    env:
+      CNB_REGISTRY: docker.cnb.cool
+      CNB_IMAGE: docker.cnb.cool/nookmux/ictus
+      # CNB OpenAPI：列标签 / 删标签（Bearer CNB 访问令牌鉴权）
+      CNB_API: https://api.cnb.cool
+      CNB_SLUG: nookmux/ictus
+      CNB_PACKAGE: ictus
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to CNB registry
+        # CNB Docker 制品库固定以用户名 cnb + 访问令牌登录
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.CNB_REGISTRY }}
+          username: cnb
+          password: ${{ secrets.CNB_TOKEN }}
+
+      - name: Install skopeo
+        # runner 官方源安装（签名校验由 apt 完成），无外部二进制下载
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq skopeo
+          skopeo --version
+
+      - name: Copy image from GHCR to CNB
+        run: |
+          set -euo pipefail
+          # skopeo 复用上方两步 docker login 写入的凭据文件整体上传；
+          # --all 覆盖多架构清单（linux/amd64 + linux/arm64）；
+          # --preserve-digests 要求目标端清单摘要与源端一致，无法保持时直接报错
+          SRC="docker://ghcr.io/unifynook/ictus:${TAG}"
+          DST="docker://${CNB_IMAGE}:${TAG}"
+          echo "Copying ${SRC} -> ${DST}"
+          skopeo copy \
+            --all \
+            --retry-times 5 \
+            --preserve-digests \
+            --src-authfile "${HOME}/.docker/config.json" \
+            --dest-authfile "${HOME}/.docker/config.json" \
+            "${SRC}" "${DST}"
+          # 拷贝后摘要比对，确保目标端清单与源端完全一致
+          SRC_DIGEST=$(skopeo inspect --format '{{.Digest}}' \
+            --authfile "${HOME}/.docker/config.json" "${SRC}")
+          DST_DIGEST=$(skopeo inspect --format '{{.Digest}}' \
+            --authfile "${HOME}/.docker/config.json" "${DST}")
+          if [ "${SRC_DIGEST}" != "${DST_DIGEST}" ]; then
+            echo "Digest mismatch for ${DST}: src=${SRC_DIGEST} dst=${DST_DIGEST}" >&2
+            exit 1
+          fi
+          echo "Digest OK: ${DST} ${DST_DIGEST}"
+
+      - name: Prune stale CNB tags
+        # 仅保留本次发布的标签，此前推送的旧版本标签全部删除；
+        # 令牌无删除权限 / 响应异常时立即失败暴露问题
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          ALL_TAGS=()
+          PAGE=1
+          while :; do
+            curl -sS \
+              -H "Authorization: Bearer ${CNB_TOKEN}" \
+              -o tags_page.json \
+              "${CNB_API}/${CNB_SLUG}/-/packages/docker/${CNB_PACKAGE}/-/tags?page=${PAGE}&page_size=100"
+            # 响应形状校验：必须含 docker 标签数组，异常立即失败而非静默跳过
+            jq -e 'has("docker") and (.docker | type == "array")' tags_page.json > /dev/null \
+              || { echo "Unexpected tags response: $(cat tags_page.json)" >&2; exit 1; }
+            COUNT=$(jq '.docker | length' tags_page.json)
+            if [ "$COUNT" -eq 0 ]; then break; fi
+            while IFS= read -r NAME; do
+              [ -n "$NAME" ] && ALL_TAGS+=("$NAME")
+            done < <(jq -r '.docker[].name' tags_page.json)
+            [ "$COUNT" -lt 100 ] && break
+            PAGE=$((PAGE + 1))
+          done
+          if [ "${#ALL_TAGS[@]}" -eq 0 ]; then
+            echo "No tags found on CNB after push; refusing to continue" >&2
+            exit 1
+          fi
+
+          echo "Tags on CNB: ${ALL_TAGS[*]:-<none>}"
+          # 刚推送的标签必须可见，否则说明列标签结果不可信，不得据此删除
+          if [[ ! " ${ALL_TAGS[*]} " == *" ${TAG} "* ]]; then
+            echo "Pushed tag ${TAG} not found in CNB tag list; refusing to prune" >&2
+            exit 1
+          fi
+          DELETED=0
+          for NAME in "${ALL_TAGS[@]}"; do
+            case "$NAME" in
+              "${TAG}")
+                echo "Keep: ${NAME}"
+                ;;
+              *)
+                ENCODED=$(printf '%s' "$NAME" | jq -sRr @uri)
+                HTTP=$(curl -sS -X DELETE \
+                  -H "Authorization: Bearer ${CNB_TOKEN}" \
+                  -o delete_response.json \
+                  -w '%{http_code}' \
+                  "${CNB_API}/${CNB_SLUG}/-/packages/docker/${CNB_PACKAGE}/-/tag/${ENCODED}")
+                case "$HTTP" in
+                  2*)
+                    echo "Deleted: ${NAME}"
+                    DELETED=$((DELETED + 1))
+                    ;;
+                  *)
+                    echo "Failed to delete tag ${NAME}: HTTP ${HTTP}, body: $(cat delete_response.json)" >&2
+                    exit 1
+                    ;;
+                esac
+                ;;
+            esac
+          done
+          echo "Pruned ${DELETED} stale tag(s); kept ${TAG}."
