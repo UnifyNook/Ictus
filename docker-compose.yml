@@ -19,6 +19,9 @@ services:
     restart: unless-stopped
 
   artex:
+    # 默认从 GHCR 拉取（ARTEX_TAG 缺省为 latest）。国内网络可使用 CNB 镜像站：
+    # 把地址换成 docker.cnb.cool/nookmux/ictus，并在 .env 设置 ARTEX_TAG=<版本号>
+    # （如 v0.3.16；CNB 只保留最新 Release 的版本标签，没有 latest）。
     image: ghcr.io/unifynook/ictus:${ARTEX_TAG:-latest}
     depends_on:
       postgres:
