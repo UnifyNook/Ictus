@@ -1,6 +1,6 @@
 ## 项目概览
 
-ARTEX 是 AI 自主渗透测试系统：Go 单体后端（`net/http` + PostgreSQL）内嵌 Next.js 静态前端，多 agent 探索能力由 [Norma](https://github.com/UnifyNook/Norma) SDK（agentcore / tool / permission / harness / memory / transcript）提供。核心是**双图架构**：全局共享的资产图（companies / assets / scope，跨任务真值库）与每任务独立的探索图（goal / intent / fact / finding / hint 血缘链）经 anchors 相连；planner 事件驱动派意图、worker 领意图执行并写回，形成探索闭环。
+Ictus 是 AI 自主渗透测试系统：Go 单体后端（`net/http` + PostgreSQL）内嵌 Next.js 静态前端，多 agent 探索能力由 [Norma](https://github.com/UnifyNook/Norma) SDK（agentcore / tool / permission / harness / memory / transcript）提供。核心是**双图架构**：全局共享的资产图（companies / assets / scope，跨任务真值库）与每任务独立的探索图（goal / intent / fact / finding / hint 血缘链）经 anchors 相连；planner 事件驱动派意图、worker 领意图执行并写回，形成探索闭环。
 
 ## 常用命令
 
